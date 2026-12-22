@@ -1,0 +1,21 @@
+{
+  "name": "banxico-cep-engine",
+  "version": "1.0.0",
+  "description": "Motor independiente y gratuito de comprobación SPEI directo contra Banxico CEP (con soporte Nu, Revolut, Mercado Pago CPO, Spin by OXXO y anti-duplicados).",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node test/engine.test.js"
+  },
+  "keywords": [
+    "banxico",
+    "spei",
+    "cep",
+    "mexico",
+    "pagos",
+    "transferencias"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "cep-banxico": "^2.0.3"
+  }
+}
