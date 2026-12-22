@@ -1,33 +1,21 @@
+/**
+ * @fileoverview Motor independiente de comprobación SPEI directo contra Banxico CEP.
+ * @module banxico-cep-engine
+ */
+
 const fs = require('fs');
 const path = require('path');
 const { Transferencia, configure } = require('cep-banxico');
+const { EXTRA_BANKS } = require('./banksCatalog');
 
-// Entorno de producción Banxico (false = producción)
+// Entorno de producción Banxico (false = producción, true = pruebas)
 configure(false);
 
 let cepBanksMod = null;
 try {
   cepBanksMod = require('cep-banxico/src/banks');
   if (cepBanksMod && cepBanksMod.BANKS) {
-    const extraBanks = {
-      '40638': 'NU MEXICO',
-      '90646': 'STP',
-      '40170': 'REVOLUT BANK',
-      '90728': 'SPIN BY OXXO',
-      '90722': 'MERCADO PAGO W',
-      '90714': 'KLAR',
-      '90730': 'STORI',
-      '40148': 'UALA',
-      '90721': 'ALBO',
-      '90723': 'CUENCA',
-      '90710': 'NVIO',
-      '90660': 'ALTOR',
-      '90706': 'ARCUS FI',
-      '90659': 'ASP INTEGRA OPC',
-      '37166': 'BABIEN',
-      '40133': 'ACTINVER'
-    };
-    Object.entries(extraBanks).forEach(([code, name]) => {
+    Object.entries(EXTRA_BANKS).forEach(([code, name]) => {
       if (!cepBanksMod.BANKS[code]) cepBanksMod.BANKS[code] = name;
     });
   }
@@ -36,7 +24,11 @@ try {
 }
 
 /**
- * Registra dinámicamente un código de banco si no existe en cep-banxico.
+ * Registra dinámicamente un código de banco en tiempo de ejecución si no existe en cep-banxico.
+ * Útil cuando Banxico habilita una nueva institución financiera sin esperar actualización del paquete base.
+ *
+ * @param {string} code - Código Banxico de 5 dígitos (ej. '40170').
+ * @param {string} [label] - Nombre legible del banco (ej. 'REVOLUT BANK').
  */
 function ensureBankRegistered(code, label) {
   if (!code || !cepBanksMod || !cepBanksMod.BANKS) return;
@@ -47,7 +39,9 @@ function ensureBankRegistered(code, label) {
 }
 
 /**
- * Devuelve la lista ordenada de bancos SPEI soportados.
+ * Devuelve la lista ordenada alfabéticamente de todos los bancos SPEI soportados.
+ *
+ * @returns {Array<{code: string, name: string}>} Lista de bancos con código y nombre.
  */
 function getBanksList() {
   const map = (cepBanksMod && cepBanksMod.BANKS) ? cepBanksMod.BANKS : {};
@@ -57,7 +51,11 @@ function getBanksList() {
 }
 
 /**
- * Normaliza la clave de rastreo y genera variantes (ej. prefijo CPO para Mercado Pago 90722).
+ * Normaliza la clave de rastreo y genera variantes compatibles (ej. prefijo CPO para Mercado Pago 90722).
+ *
+ * @param {string} claveRastreo - Clave de rastreo ingresada por el usuario.
+ * @param {string} emisorBankCode - Código Banxico del banco emisor.
+ * @returns {string[]} Lista ordenada de claves candidatas a consultar.
  */
 function buildTrackingCandidates(claveRastreo, emisorBankCode) {
   let cleanStr = String(claveRastreo || '')
@@ -82,7 +80,10 @@ function buildTrackingCandidates(claveRastreo, emisorBankCode) {
 }
 
 /**
- * Formatea fecha en DD-MM-YYYY usando zona horaria America/Mexico_City.
+ * Formatea una fecha en formato DD-MM-YYYY usando zona horaria America/Mexico_City.
+ *
+ * @param {number} [daysOffset=0] - Desplazamiento en días (0 = hoy, -1 = ayer).
+ * @returns {string} Fecha en formato DD-MM-YYYY.
  */
 function getMexicoDateStr(daysOffset = 0) {
   const d = new Date(Date.now() + daysOffset * 86400000);
@@ -98,7 +99,16 @@ function getMexicoDateStr(daysOffset = 0) {
 }
 
 /**
- * Consulta puntual a Banxico CEP para una fecha DD-MM-YYYY.
+ * Realiza una consulta puntual al CEP de Banxico para una fecha específica.
+ * Incluye hasta 2 reintentos automáticos ante errores transitorios de red o HTTP 500.
+ *
+ * @param {string} dateStr - Fecha de operación en formato 'DD-MM-YYYY'.
+ * @param {string} claveRastreo - Clave de rastreo SPEI normalizada.
+ * @param {string} emisorBankCode - Código Banxico del banco emisor (5 dígitos).
+ * @param {string} receptorBankCode - Código Banxico del banco receptor (5 dígitos).
+ * @param {string} receptorAccount - CLABE destino de 18 dígitos.
+ * @param {number} montoPesos - Monto exacto en MXN (ej. 150.50).
+ * @returns {Promise<object|null>} Objeto con datos validados o null si no se encontró.
  */
 async function validarPagoBanxico(dateStr, claveRastreo, emisorBankCode, receptorBankCode, receptorAccount, montoPesos) {
   ensureBankRegistered(emisorBankCode);
@@ -152,7 +162,16 @@ async function validarPagoBanxico(dateStr, claveRastreo, emisorBankCode, recepto
 }
 
 /**
- * Validación inteligente: prueba hoy y ayer en hora de México, más variantes CPO.
+ * Validación inteligente recomendada:
+ * - Normaliza clave de rastreo y variantes (ej. CPO de Mercado Pago).
+ * - Consulta automáticamente la fecha de hoy y ayer en horario de México.
+ *
+ * @param {string} claveRastreo - Clave de rastreo SPEI.
+ * @param {string} emisorBankCode - Código Banxico del banco emisor.
+ * @param {string} receptorBankCode - Código Banxico del banco receptor.
+ * @param {string} receptorAccount - CLABE destino de 18 dígitos.
+ * @param {number} montoPesos - Monto exacto en MXN.
+ * @returns {Promise<object>} Resultado con `{ valido: boolean, ... }`.
  */
 async function validarPagoInteligente(claveRastreo, emisorBankCode, receptorBankCode, receptorAccount, montoPesos) {
   const fechas = [getMexicoDateStr(0), getMexicoDateStr(-1)];
@@ -171,6 +190,10 @@ async function validarPagoInteligente(claveRastreo, emisorBankCode, receptorBank
 
 /**
  * Guardia simple anti-duplicados respaldado en archivo JSON para proyectos ligeros.
+ * Para alta concurrencia, se recomienda usar adicionalmente una tabla SQLite con PRIMARY KEY en trackingNumber.
+ *
+ * @param {string} filePath - Ruta al archivo JSON de claves procesadas.
+ * @returns {{ has: (trackingKey: string) => boolean, markUsed: (trackingKey: string) => void }}
  */
 function createJsonDuplicateGuard(filePath) {
   const resolved = path.resolve(filePath);
@@ -202,5 +225,6 @@ module.exports = {
   getMexicoDateStr,
   ensureBankRegistered,
   getBanksList,
-  createJsonDuplicateGuard
+  createJsonDuplicateGuard,
+  EXTRA_BANKS
 };
